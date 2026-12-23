@@ -1,5 +1,6 @@
 // Excel export in the house format, and import of existing schema workbooks.
 import ExcelJS from './exceljs-shim.js';
+import { PARAMETERS } from './auto.js';
 import { ECOM, pushCode, customDefinitions, normaliseEvent } from './rules.js';
 
 const NAVY = 'FF1F3864', BLUE = 'FF2E75B6', GRID = 'FFBFBFBF';
@@ -43,7 +44,7 @@ function jpegSize(buf) {
   return { width: 800, height: 600 };
 }
 
-export async function exportWorkbook(events, { project = '', options = {}, screenshots = {} } = {}) {
+export async function exportWorkbook(events, { project = '', options = {}, screenshots = {}, skipped = [] } = {}) {
   const wb = new ExcelJS.Workbook();
   const used = new Set(['conventions & ga4 setup']);
   const sheets = Map.groupBy(events.filter((e) => !e.off), (e) => e.sheet);
@@ -89,11 +90,11 @@ export async function exportWorkbook(events, { project = '', options = {}, scree
       }
     }
   }
-  addConventions(wb, events.filter((e) => !e.off), project, options);
+  addConventions(wb, events.filter((e) => !e.off), project, options, skipped);
   return new Uint8Array(await wb.xlsx.writeBuffer());
 }
 
-function addConventions(wb, events, project, options) {
+function addConventions(wb, events, project, options, skipped) {
   const ws = wb.addWorksheet('Conventions & GA4 Setup');
   ws.columns = [{ width: 34 }, { width: 18 }, { width: 16 }, { width: 80 }];
   const band = (text, fill = BLUE, size = 11) => {
@@ -122,7 +123,7 @@ function addConventions(wb, events, project, options) {
   const defs = customDefinitions(events);
   const table = (title, rows, limit) => {
     band(`${title} (${rows.length} of ${limit} on a standard property)`);
-    rows.forEach((p) => line(p.name, p.type, 'Event', `Sample: ${p.sample}`));
+    rows.forEach((p) => line(p.name, p.type, 'Event', PARAMETERS[p.name] ?? `Sample: ${p.sample}`));
   };
   table('2 · CUSTOM DIMENSIONS TO REGISTER', defs.dimensions, 50);
   table('3 · CUSTOM METRICS TO REGISTER', defs.metrics, 50);
@@ -131,6 +132,10 @@ function addConventions(wb, events, project, options) {
   band('5 · GTM SETUP');
   ['One Custom Event trigger and one GA4 Event tag per event.', 'Data Layer Variables use version 2. Import the GTM file from the tool, then set the Measurement ID.',
     'Test in GTM Preview and GA4 DebugView before publishing.'].forEach((t) => line(t));
+  if (skipped.length) {
+    band('6 · NOT TRACKED ON PURPOSE');
+    skipped.forEach((s) => line(s.reason, String(s.count), '', s.examples));
+  }
 }
 
 const cellText = (v) => {

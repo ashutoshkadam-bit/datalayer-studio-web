@@ -17,22 +17,42 @@ const SOCIAL = /(^|\.)(facebook|instagram|twitter|x|linkedin|youtube|pinterest|t
 const ON_SUCCESS = 'Fire on the success response from the server, not on the button click.';
 const NO_PII = 'Do not send any typed value that identifies a person.';
 
-const base = (el) => ({ cta_text: el.label || el.card || 'icon', cta_location: el.region === 'main' ? slug(el.heading, 60) || 'body' : el.region });
-const link = (el) => (el.href ? { destination_url: el.href } : {});
+// Every custom parameter is shared between events, so a property stays far below its limits.
+export const PARAMETERS = {
+  page_type: 'Kind of page', category: 'Top-level menu or page section', category_2: 'Sub-menu, column or card group', category_3: 'Item clicked inside category_2',
+  cta_text: 'Visible text of the element', cta_location: 'header, footer, body, banner or popup', link_url: 'Path the element leads to',
+  content_title: 'Banner, card or question title', position: 'Position in its row or list', option_type: 'Filter, sort, tab or method group',
+  option_value: 'Value the user picked', form_name: 'Which form'
+};
+// Buttons with clear business intent get their own event; other buttons share cta_click.
+const INTENT = /download|brochure|calculat|eligib|check (price|availability)|quote|enquir|inquir|request|apply|demo|test ?(drive|ride)|schedule|appointment|subscribe|contact|call ?back|talk to|chat|locate|find (a )?(dealer|store|branch)|compare|customi[sz]e|\bemi\b|trial|donate|invest|get (the )?(offer|price|started)/;
 
-// First matching rule wins. Each returns [eventName, section, trigger, notes, params, extra].
-function classify(el) {
+const where = (el) => (el.region !== 'main' ? el.region : el.banner ? 'banner' : 'body');
+const link = (el) => (el.href ? { link_url: el.href } : {});
+const click = (el) => ({ category: el.heading || 'null', category_2: el.card || 'null', cta_text: el.label || 'icon', cta_location: where(el), ...link(el) });
+const levels = (el) => {
+  const path = [...(el.path ?? []), el.label || 'icon'];
+  // Deeper menus keep the top level, the closest group and the item itself.
+  const three = path.length > 3 ? [path[0], path.at(-2), path.at(-1)] : path;
+  return { category: three[0], category_2: three[1] ?? 'null', category_3: three[2] ?? 'null', cta_location: where(el), ...link(el) };
+};
+
+// First matching rule wins. Returns [name, section, trigger, notes, params, extra], or { skip: reason }.
+function classify(el, everything) {
   const text = el.label.toLowerCase(), all = `${text} ${el.hint}`;
-  const p = base(el);
-  const to = (name, section, trigger, notes = '', params = p, extra = {}) => [name, section, trigger, notes, params, extra];
+  const to = (name, section, trigger, notes = '', params = click(el), extra = {}) => [name, section, trigger, notes, params, extra];
+  const noise = (reason, fallback) => (everything ? fallback() : { skip: reason });
+  const spot = { cta_location: where(el) };
 
-  if (el.scheme === 'tel') return to('call_click', GLOBAL, 'User clicks a phone number.', 'Send a label for the number type, not the number.', { cta_location: p.cta_location });
-  if (el.scheme === 'mailto') return to('email_click', GLOBAL, 'User clicks an email link.', 'Do not send the email address.', { cta_location: p.cta_location });
-  if (/(^|\.)(wa\.me|whatsapp\.com)$/.test(el.host) || /whatsapp/.test(all)) return to('whatsapp_click', GLOBAL, 'User clicks a WhatsApp link or button.', '', { cta_location: p.cta_location });
-  if (/(play\.google|apps\.apple|itunes\.apple)\.com$/.test(el.host)) return to('app_download_click', GLOBAL, 'User clicks an app store badge.', '', { app_store: el.host.includes('google') ? 'google_play' : 'app_store', cta_location: p.cta_location });
-  if (/\.(pdf|docx?|xlsx?|zip|pptx?)$/i.test(el.href)) return to('document_download', CONTENT, 'User clicks a document download link.', 'Turn off file downloads in enhanced measurement to avoid double counting.', { file_name: el.href.split('/').pop(), ...p });
-  if (SOCIAL.test(el.host)) return to('social_click', GLOBAL, 'User clicks a social media link.', '', { social_network: el.host.split('.').slice(-2)[0], cta_location: p.cta_location });
-  if (/\blogo\b|brand-?logo|navbar-brand/.test(all) || (el.region === 'header' && el.href === '/' && el.media)) return to('logo_click', GLOBAL, 'User clicks the logo.', '', { cta_location: p.cta_location });
+  if (/cookie|consent|gdpr/.test(all)) return { skip: 'Cookie banner control: handled by your consent tool' };
+  if (/back to top|scroll to top|skip to/.test(text)) return { skip: 'Page scrolling helper' };
+  if (el.scheme === 'tel') return to('call_click', GLOBAL, 'User clicks a phone number.', 'Never send the number.', spot);
+  if (el.scheme === 'mailto') return to('email_click', GLOBAL, 'User clicks an email link.', 'Never send the address.', spot);
+  if (/(^|\.)(wa\.me|whatsapp\.com)$/.test(el.host) || /whatsapp/.test(all)) return to('whatsapp_click', GLOBAL, 'User clicks a WhatsApp link or button.', '', spot);
+  if (/(play\.google|apps\.apple|itunes\.apple)\.com$/.test(el.host)) return to('app_download_click', GLOBAL, 'User clicks an app store badge.', '', { option_value: el.host.includes('google') ? 'google_play' : 'app_store', ...spot });
+  if (/\.(pdf|docx?|xlsx?|zip|pptx?)$/i.test(el.href)) return to('document_download', CONTENT, 'User clicks a document download link.', 'Turn off file downloads in enhanced measurement to avoid double counting.');
+  if (SOCIAL.test(el.host)) return to('social_click', GLOBAL, 'User clicks a social media link.', '', { option_value: el.host.split('.').slice(-2)[0], ...spot });
+  if (/\blogo\b|brand-?logo|navbar-brand/.test(all) || (el.region === 'header' && el.href === '/' && el.media)) return to('logo_click', GLOBAL, 'User clicks the logo.', '', spot);
   if (/\bshare\b/.test(text)) return to('share', CONTENT, 'User clicks a share option.', 'GA4 recommended event.', { method: el.label, content_type: 'page', item_id: '{{content_id}}' });
 
   if (/add to (cart|bag|basket)/.test(text)) return to('add_to_cart', SHOP, 'Product is added to the cart successfully.', ON_SUCCESS, {}, { items: true });
@@ -41,45 +61,43 @@ function classify(el) {
   if (/(view|go to|my) (cart|bag|basket)|^(cart|bag|basket)\b/.test(text)) return to('view_cart', SHOP, 'Cart page or cart drawer is shown.', '', {}, { items: true });
   if (/check ?out|buy now|book now|proceed to (buy|book|pay)/.test(text)) return to('begin_checkout', SHOP, 'User starts the checkout or booking flow.', 'Fire once per checkout attempt.', {}, { items: true });
   if (/pay now|place order|make payment/.test(text)) return to('add_payment_info', SHOP, 'User submits the chosen payment method.', 'Never send card or UPI details.', { payment_type: '{{card / upi / netbanking / wallet / cod}}' }, { items: true });
-  if (/apply (coupon|promo|code)|apply$/.test(text) && /coupon|promo/.test(all)) return to('apply_coupon', SHOP, 'Coupon response is received.', 'Send both valid and invalid attempts.', { coupon: '{{coupon_code}}', coupon_status: '{{applied / invalid / expired}}' });
+  if (/apply (coupon|promo|code)|apply$/.test(text) && /coupon|promo/.test(all)) return to('apply_coupon', SHOP, 'Coupon response is received.', 'Send both valid and invalid attempts.', { coupon: '{{coupon_code}}', option_value: '{{applied / invalid / expired}}' });
 
-  if (/^(log ?in|sign ?in)\b|my account/.test(text)) return to('login_click', GLOBAL, 'User clicks the login entry point.', 'Send "login" only after authentication succeeds.');
-  if (/sign ?up|register|create (an )?account/.test(text)) return to('sign_up_start', GLOBAL, 'User opens registration.', 'Send "sign_up" only after the account is created.');
-  if (/hamburger|menu-?toggle|navbar-?toggler/.test(all) || /^(open )?menu$/.test(text)) return to('menu_open', GLOBAL, 'User opens the menu.', '', { cta_location: p.cta_location });
-  if (/^(close|dismiss|×|✕|x)$/.test(text) || (el.region === 'popup' && /close/.test(el.hint))) return to('popup_close', CONTENT, 'User closes a popup or drawer.', '', { popup_name: slug(el.heading) || '{{popup_name}}' });
-  if (/breadcrumb/.test(el.hint)) return to('breadcrumb_click', GLOBAL, 'User clicks a breadcrumb.', '', { ...p, ...link(el) });
-  if (/pagination|load more|show more|view more/.test(all)) return to('pagination_click', CONTENT, 'User loads more results or changes page.', '', p);
-  if (/sort/.test(all)) return to('sort_apply', CONTENT, 'User changes the sort order.', 'Send the option the user picked.', { sort_type: el.tag === 'select' ? '{{selected_option}}' : el.label });
-  if (el.filter) return to('filter_apply', CONTENT, 'User applies or removes a filter.', 'One event per change. Send filter group and value.', { filter_type: slug(el.heading) || '{{filter_group}}', filter_value: el.label || '{{filter_value}}' });
-  if (el.role === 'tab') return to('tab_click', CONTENT, 'User switches a tab.', '', { tab_name: el.label, cta_location: p.cta_location });
-  if (el.faq || el.tag === 'summary') return to('faq_click', CONTENT, 'User expands a question or accordion.', 'Fire on open only, not on close.', { question: el.label, cta_location: p.cta_location });
-  if (/(prev|next|arrow|dot|bullet)/.test(all) && el.banner) return to('carousel_interaction', CONTENT, 'User moves a carousel with arrows or dots.', 'Do not fire on automatic rotation.', { direction: el.label || '{{next / previous}}', cta_location: p.cta_location });
-  if (el.tag === 'video' || el.tag === 'audio') return to('media_interaction', CONTENT, 'User plays or pauses media.', 'For embedded YouTube use enhanced measurement instead.', { media_action: '{{play / pause / complete}}', cta_location: p.cta_location });
-  if (el.tag === 'select' || /^(checkbox|radio|range)$/.test(el.type)) return to('option_select', CONTENT, 'User changes an option.', NO_PII, { option_name: el.label || '{{field_name}}', option_value: '{{selected_value}}', cta_location: p.cta_location });
+  if (/^(log ?in|sign ?in)\b|my account/.test(text)) return to('login_click', GLOBAL, 'User clicks the login entry point.', 'Send "login" only after authentication succeeds.', spot);
+  if (/sign ?up|register|create (an )?account/.test(text)) return to('sign_up_start', GLOBAL, 'User opens registration.', 'Send "sign_up" only after the account is created.', spot);
+
+  if (/hamburger|menu-?toggle|navbar-?toggler/.test(all) || /^(open )?menu$/.test(text)) return noise('Menu open or close', () => to('menu_open', GLOBAL, 'User opens the menu.', '', spot));
+  if (/^(close|dismiss|×|✕|x)$/.test(text) || (el.region === 'popup' && /close/.test(el.hint))) return noise('Close button', () => to('popup_close', CONTENT, 'User closes a popup or drawer.'));
+  if (/(^|\s)(prev|previous|next)\b|arrow|slick-dots|bullet/.test(all) && (el.banner || el.label.length < 9)) return noise('Carousel or list arrow', () => to('carousel_interaction', CONTENT, 'User moves a carousel.', 'Do not fire on automatic rotation.'));
+  if (/breadcrumb/.test(el.hint)) return noise('Breadcrumb: page views already show this path', () => to('breadcrumb_click', GLOBAL, 'User clicks a breadcrumb.'));
+  if (/pagination|load more|show more|view more/.test(all)) return noise('Pagination and load more', () => to('pagination_click', CONTENT, 'User loads more results or changes page.'));
+  if (el.tag === 'video' || el.tag === 'audio') return noise('Media player: enhanced measurement covers embedded video', () => to('media_interaction', CONTENT, 'User plays or pauses media.'));
+
+  const option = (name, trigger, notes, type, value) => to(name, CONTENT, trigger, notes, { category: el.heading || 'null', option_type: type, option_value: value });
+  if (/sort/.test(all)) return option('sort_apply', 'User changes the sort order.', 'Send the option the user picked.', 'sort', el.tag === 'select' ? '{{selected_option}}' : el.label);
+  if (el.filter) return option('filter_apply', 'User applies or removes a filter.', 'One event per change.', el.heading || '{{filter_group}}', el.label || '{{filter_value}}');
+  if (el.role === 'tab') return option('tab_click', 'User switches a tab.', '', 'tab', el.label);
+  if (el.faq || el.tag === 'summary') return to('faq_click', CONTENT, 'User expands a question or accordion.', 'Fire on open only, not on close.', { category: el.heading || 'null', content_title: el.label });
+  if (el.tag === 'select' || /^(checkbox|radio|range)$/.test(el.type)) return noise('Form control: its value arrives with the form or result', () => option('option_select', 'User changes an option.', NO_PII, el.label || '{{field_name}}', '{{selected_value}}'));
 
   if (el.card && el.region === 'main') {
-    if (el.price) return to('select_item', SHOP, 'User clicks a product or package card.', 'GA4 recommended event. Send the clicked item only.', { item_list_name: slug(el.heading, 60) || '{{list_name}}' }, { items: true });
-    return to('card_click', CONTENT, 'User clicks a content card or tile.', '', { card_title: el.card, cta_text: p.cta_text, cta_location: p.cta_location, ...link(el) });
+    if (el.price) return to('select_item', SHOP, 'User clicks a product or package card.', 'GA4 recommended event. Send the clicked item only, with its index.', { item_list_name: el.heading || '{{list_name}}' }, { items: true });
+    return to('card_click', CONTENT, 'User clicks a content card or tile.', '', { category: el.heading || 'null', content_title: el.card, cta_text: el.label, position: '{{position}}', ...link(el) });
   }
-  const nav = () => {
-    const path = [...el.menu, el.label || 'icon'];
-    return { category: path[0], category_2: path[1] ?? 'null', category_3: path[2] ?? 'null', ...link(el) };
-  };
-  if (el.region === 'header') return to('header_nav', GLOBAL, 'User clicks an item in the header or its menus.', 'category to category_3 follow the menu levels. Send "null" for unused levels.', nav());
-  if (el.region === 'footer') return to('footer_nav', GLOBAL, 'User clicks a footer link.', '', nav());
-  if (el.region === 'nav') return to('side_nav_click', GLOBAL, 'User clicks a secondary navigation item.', '', nav());
-  if (el.banner) return to('banner_click', CONTENT, 'User clicks a banner or slide.', 'Send the banner title and position.', { banner_name: el.label || slug(el.heading) || '{{banner_name}}', banner_position: '{{position}}', ...link(el) });
-  if (el.region === 'popup') return to('popup_cta_click', CONTENT, 'User clicks a button inside a popup.', '', { popup_name: slug(el.heading) || '{{popup_name}}', cta_text: p.cta_text });
+  if (el.region === 'header') return to('header_nav', GLOBAL, 'User clicks an item in the header or its menus.', 'category to category_3 follow the menu levels. Send "null" for unused levels.', levels(el), { tree: true });
+  if (el.region === 'footer') return to('footer_nav', GLOBAL, 'User clicks a footer link.', 'category is the footer column.', levels(el), { tree: true });
+  if (el.region === 'nav') return to('side_nav_click', GLOBAL, 'User clicks a secondary navigation item.', '', levels(el), { tree: true });
+  if (el.banner) return to('banner_click', CONTENT, 'User clicks a banner or slide.', '', { category: el.heading || 'null', content_title: el.heading || el.label, cta_text: el.label || 'image', position: '{{position}}', ...link(el) });
 
-  // Anything left is a custom event: one per distinct call to action, a shared one for plain text links.
-  const isCta = el.tag === 'button' || el.role === 'button' || /btn|button|cta/.test(el.hint) || el.tag !== 'a';
+  // Remaining buttons and links.
+  const isCta = el.tag !== 'a' || el.role === 'button' || /btn|button|cta/.test(el.hint);
   const own = slug(el.label, 34);
-  if (isCta && own && el.label.split(' ').length <= 6) {
-    return to(`${own}_click`, CONTENT, `User clicks "${el.label}".`, 'Custom event for this call to action.', { ...p, ...link(el) });
+  if (own && el.label.split(' ').length <= 6 && (INTENT.test(text) || (everything && isCta))) {
+    return to(`${own}_click`, CONTENT, `User clicks "${el.label}".`, 'High-intent action.', click(el));
   }
-  if (isCta) return to('cta_click', CONTENT, 'User clicks a call to action without a short label.', '', { ...p, ...link(el) });
-  return to(el.external ? 'outbound_link_click' : 'content_link_click', CONTENT, `User clicks ${el.external ? 'a link to another site' : 'an in-page text link'}.`,
-    el.external ? 'Turn off outbound clicks in enhanced measurement to avoid double counting.' : '', { ...p, ...link(el) });
+  if (!el.label) return noise('Icon without a label', () => to('cta_click', CONTENT, 'User clicks an icon.'));
+  if (isCta) return to('cta_click', CONTENT, 'User clicks any other button.', 'One shared event: tell buttons apart with cta_text and category.');
+  return noise('Plain text link inside page content', () => to(el.external ? 'outbound_link_click' : 'content_link_click', CONTENT, 'User clicks a text link.'));
 }
 
 function classifyForm(f) {
@@ -91,30 +109,48 @@ function classifyForm(f) {
   if (/password/.test(names)) return /sign ?up|register|create/.test(all)
     ? ['sign_up', FORMS, 'Account is created successfully.', ON_SUCCESS, { method: '{{email / mobile / google}}' }]
     : ['login', FORMS, 'User is authenticated successfully.', ON_SUCCESS, { method: '{{password / otp / google}}' }];
-  if (/subscri|newsletter/.test(all)) return ['newsletter_subscription', FORMS, 'Subscription is accepted.', ON_SUCCESS, { cta_location: f.region }];
-  if (has(/\botp\b/)) return ['otp_verify', FORMS, 'OTP check returns a result.', 'Never send the OTP or mobile number.', { otp_status: '{{success / failed}}', form_name: name }];
+  if (/subscri|newsletter/.test(all)) return ['newsletter_subscription', FORMS, 'Subscription is accepted.', ON_SUCCESS, { form_name: name, cta_location: f.region }];
+  if (has(/\botp\b/)) return ['otp_verify', FORMS, 'OTP check returns a result.', 'Never send the OTP or mobile number.', { form_name: name, option_value: '{{success / failed}}' }];
   if (has(/shipping|pin ?code.*address|delivery address/) && /address/.test(names)) return ['add_shipping_info', SHOP, 'Delivery details are saved.', ON_SUCCESS, { shipping_tier: '{{shipping_tier}}' }];
-  const choices = Object.fromEntries(f.fields.filter((x) => /select|radio/.test(x.type) && slug(x.name) && !/name|mail|phone|mobile|dob|gender|address|pin/.test(x.name.toLowerCase()))
-    .slice(0, 15).map((x) => [slug(x.name), `{{${slug(x.name)}}}`]));
-  return ['generate_lead', FORMS, 'Lead or enquiry form is submitted successfully.', `GA4 recommended event. ${ON_SUCCESS} ${NO_PII}`, { form_name: name, lead_source: f.region, ...choices }];
+  // The first three non-personal choices reuse category to category_3.
+  const choices = f.fields.filter((x) => /select|radio/.test(x.type) && slug(x.name) && !/name|mail|phone|mobile|dob|gender|address|pin/.test(x.name.toLowerCase()));
+  const picked = [...new Set(choices.map((x) => slug(x.name)))].slice(0, 3);
+  const keys = ['category', 'category_2', 'category_3'];
+  const mapping = picked.map((n, i) => `${keys[i]} = ${n}`).join(', ');
+  return ['generate_lead', FORMS, 'Lead or enquiry form is submitted successfully.',
+    `GA4 recommended event. ${ON_SUCCESS} ${NO_PII}${mapping ? ` In ${name}: ${mapping}.` : ''}`,
+    { form_name: name, cta_location: f.region, ...Object.fromEntries(picked.map((n, i) => [keys[i], `{{${n}}}`])) }];
 }
 
 const KEY_EVENTS = new Set(['purchase', 'generate_lead', 'sign_up']);
-const ITEM = ['item_id', 'item_name', 'item_brand', 'item_category', 'price', 'quantity'];
+const ITEM = ['item_id', 'item_name', 'item_brand', 'item_category', 'item_category2', 'item_variant', 'price', 'quantity', 'index'];
 
-export function autoEvents(captures) {
-  const events = new Map();
+const pageType = (capture, url) => {
+  let path = '/';
+  try { path = new URL(url).pathname.toLowerCase(); } catch { /* keep the root */ }
+  if (path === '/') return 'home';
+  if (/cart|basket/.test(path)) return 'cart';
+  if (/checkout|payment/.test(path)) return 'checkout';
+  if (/thank|success|confirm/.test(path)) return 'confirmation';
+  if ((capture.structuredData ?? []).some((d) => /Product/.test(d.type))) return 'product_detail';
+  return slug(path.split('/').filter(Boolean)[0]) || 'other';
+};
 
-  const add = (page, [name, section, trigger, notes, params, extra = {}]) => {
+export function autoEvents(captures, { everything = false } = {}) {
+  const events = new Map(), skipped = new Map();
+
+  const add = (page, [name, section, trigger, notes, fields, extra = {}]) => {
+    const params = { page_type: page.type, ...fields };
     const global = section === GLOBAL;
     const sheet = global ? 'Global' : page.sheet;
     const id = `${sheet}|${name}`;
     let e = events.get(id);
-    if (!e) events.set(id, e = { sheet, section, name, trigger, notes: new Set(), url: new Set(), params: new Map(), count: 0, items: false, pageId: page.pageId });
+    if (!e) events.set(id, e = { sheet, section, name, trigger, notes: new Set(), url: new Set(), params: new Map(), count: 0, items: false, pageId: page.pageId, tree: new Set() });
     e.count++;
     if (notes) e.notes.add(notes);
     e.url.add(page.url);
     e.items ||= !!extra.items;
+    if (extra.tree) e.tree.add([fields.category, fields.category_2, fields.category_3].filter((v) => v !== 'null').join(' > '));
     for (const [k, v] of Object.entries(params)) {
       if (!e.params.has(k)) e.params.set(k, new Set());
       e.params.get(k).add(String(v));
@@ -123,7 +159,7 @@ export function autoEvents(captures) {
 
   for (const capture of captures) {
     if (!capture?.elements) continue;
-    const page = { url: capture.url || '', sheet: pageName(capture.url), pageId: capture.pageId || '' };
+    const page = { url: capture.url || '', sheet: pageName(capture.url), pageId: capture.pageId || '', type: pageType(capture, capture.url) };
     const formEvents = new Map((capture.forms ?? []).map((f) => [f.formId, classifyForm(f)]));
     formEvents.forEach((result) => add(page, result));
     const seen = new Set();
@@ -131,10 +167,13 @@ export function autoEvents(captures) {
       // Controls inside a form are reported by the form's own event.
       if (el.formId && formEvents.has(el.formId)) continue;
       if (el.tag === 'input' && el.type === 'search') continue;
-      const key = [el.tag, el.label, el.href, el.region, el.card].join('|');
+      const key = [el.tag, el.label, el.href, el.region, el.card, (el.path ?? []).join('>')].join('|');
       if (seen.has(key)) continue;
       seen.add(key);
-      add(page, classify(el));
+      const result = classify(el, everything);
+      if (!result.skip) { add(page, result); continue; }
+      if (!skipped.has(result.skip)) skipped.set(result.skip, new Set());
+      skipped.get(result.skip).add(el.label || 'icon');
     }
 
     // Events the page itself implies, which have no element to click.
@@ -154,7 +193,7 @@ export function autoEvents(captures) {
   }
 
   const order = [GLOBAL, CONTENT, FORMS, SHOP];
-  return [...events.values()].sort((a, b) => a.sheet.localeCompare(b.sheet) || order.indexOf(a.section) - order.indexOf(b.section))
+  const list = [...events.values()].sort((a, b) => a.sheet.localeCompare(b.sheet) || order.indexOf(a.section) - order.indexOf(b.section))
     .map((e) => {
       const money = e.items && e.name !== 'view_item_list' && e.name !== 'select_item';
       if (money) { e.params.set('currency', new Set(['INR'])); e.params.set('value', new Set(['{{value}}'])); }
@@ -166,7 +205,11 @@ export function autoEvents(captures) {
       const items = e.items ? ITEM.map((n) => ({ name: n, type: /price|quantity/.test(n) ? 'number' : 'string', sample: '', code: `{{${n}}}` })) : [];
       const notes = [...e.notes];
       if (e.count > 1) notes.push(`${e.count} elements share this event.`);
+      // Shows the developer which value belongs under which category.
+      if (e.tree.size) notes.push(`\nCategory map:\n${[...e.tree].slice(0, 150).join('\n')}`);
       return { ...normaliseEvent({ sheet: e.sheet, section: e.section, name: e.name, trigger: e.trigger, notes: notes.join(' '),
         url: [...e.url].join('\n'), params, items, keyEvent: KEY_EVENTS.has(e.name), pageId: e.pageId }), auto: true };
     });
+  list.skipped = [...skipped].map(([reason, labels]) => ({ reason, examples: [...labels].slice(0, 15).join(', '), count: labels.size }));
+  return list;
 }

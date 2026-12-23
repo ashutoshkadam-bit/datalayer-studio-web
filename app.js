@@ -188,7 +188,7 @@ $('xlsx').onclick = act(async () => {
   say('Building the workbook.');
   const screenshots = {};
   for (const p of state.pages) if (p.screenshot) screenshots[p.id] = (await tiles(p.screenshot, 0))[0];
-  const { base64 } = await api('export/xlsx', 'POST', { events: state.events, project: state.project, options: options(), screenshots });
+  const { base64 } = await api('export/xlsx', 'POST', { events: state.events, project: state.project, options: options(), screenshots, skipped: state.skipped });
   const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
   download(`${fileName()} - DataLayer Schema.xlsx`, new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
   say('Excel downloaded.');
@@ -231,14 +231,17 @@ $('addPage').onclick = () => { state.pages.push(newPage()); persist(); renderPag
 function detect() {
   const captures = state.pages.filter((p) => p.capture).map((p) => ({ ...p.capture, url: p.url || p.capture.url, pageId: p.id }));
   const kept = state.events.filter((e) => !e.auto);
-  const found = autoEvents(captures).filter((e) => !kept.some((k) => k.name === e.name));
+  const all = autoEvents(captures, { everything: $('everything').checked });
+  state.skipped = all.skipped;
+  const found = all.filter((e) => !kept.some((k) => k.name === e.name));
   state.events = [...kept, ...found];
   persist(); renderEvents();
   return found.length;
 }
 $('auto').onclick = act(async () => {
   if (!state.pages.some((p) => p.capture?.elements)) return say('Capture a page with the extension first. Screenshots alone need Claude.');
-  say(`Detected ${detect()} events.`);
+  const count = detect();
+  say(`Detected ${count} events. ${(state.skipped ?? []).reduce((n, s) => n + s.count, 0)} minor elements left out; they are listed in the Excel.`);
 });
 let pulling = false;
 async function pull(quiet) {

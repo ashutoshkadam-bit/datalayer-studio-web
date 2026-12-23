@@ -34,11 +34,29 @@
     }
     return '';
   };
-  const menuPath = (el) => {
+  // The categories an item sits under: menu parents, mega-menu triggers and column headings.
+  const HEADING = ':scope > h2, :scope > h3, :scope > h4, :scope > h5, :scope > h6, :scope > strong, :scope > p > strong, :scope > [class*="title"], :scope > [class*="heading"]';
+  const textOf = (n) => clean(n?.getAttribute?.('aria-label') || n?.textContent);
+  const triggerOf = (panel) => {
+    const byId = panel.id && document.querySelector(`[aria-controls="${CSS.escape(panel.id)}"]`);
+    if (byId) return byId;
+    const labelled = panel.getAttribute('aria-labelledby');
+    if (labelled) return document.getElementById(labelled.split(' ')[0]);
+    if (!panel.matches('ul,ol') && !/drop|mega|sub-?menu|flyout|panel|children/i.test(`${panel.className} ${panel.getAttribute('role')}`)) return null;
+    const prev = panel.previousElementSibling;
+    return prev && prev.matches('a,button,span,div,p,h2,h3,h4,h5,h6') && !prev.querySelector('ul,ol') ? prev : null;
+  };
+  const categoryPath = (el) => {
     const path = [];
-    for (let li = el.closest('li')?.parentElement?.closest('li'); li; li = li.parentElement?.closest('li')) {
-      const first = li.querySelector(':scope > a, :scope > button, :scope > span, :scope > div');
-      if (first && !first.contains(el)) path.unshift(clean(first.textContent));
+    const add = (node) => {
+      if (!node || node === el || node.contains(el) || el.contains(node)) return;
+      const text = textOf(node);
+      if (text && text.length <= 40 && text !== path[0]) path.unshift(text);
+    };
+    for (let n = el.parentElement; n && n !== document.body && !n.matches('header,footer,nav,[role="banner"],[role="contentinfo"]'); n = n.parentElement) {
+      const heading = n.querySelector(HEADING);
+      if (heading && !(heading.matches('a[href],button') && !n.querySelector('ul,ol'))) add(heading);
+      add(triggerOf(n));
     }
     return path;
   };
@@ -75,7 +93,8 @@
       tag: el.tagName.toLowerCase(), type: el.getAttribute('type') || '', role: el.getAttribute('role') || '',
       label: labelOf(el), href, host, scheme, external: !!host && host !== location.hostname, region: where, hidden: !shown,
       heading: where === 'main' || where === 'popup' ? heading(el) : '',
-      menu: where === 'main' ? [] : menuPath(el),
+      position: el.parentElement ? [...el.parentElement.children].indexOf(el) + 1 : 1,
+      path: where === 'main' || where === 'popup' ? [] : categoryPath(el),
       hint: clean(`${hint(el)} ${el.parentElement ? hint(el.parentElement) : ''} ${el.getAttribute('name') || ''}`),
       media: !!el.querySelector('img,svg,picture'),
       card: card ? clean(card.querySelector('h1,h2,h3,h4,h5,[class*="title"],[class*="name"]')?.textContent) || (card === el ? labelOf(el) : '') : '',
