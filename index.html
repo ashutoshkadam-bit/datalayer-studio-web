@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'">
+<meta name="robots" content="noindex">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DataLayer Studio</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>DataLayer Studio</h1>
+  <input id="project" placeholder="Project or client name" aria-label="Project or client name">
+  <span id="status" role="status"></span>
+</header>
+
+<section>
+  <h2>Capture a page</h2>
+  <p class="muted">Drag this to your bookmarks bar, open any page, and click it. Then come back and press Ctrl+V (Cmd+V on Mac).</p>
+  <div class="row"><a id="bookmarklet" href="#">Capture for DataLayer Studio</a><button id="copySnippet">Copy console snippet</button>
+  <label>or upload a capture file <input type="file" id="captureFile" accept=".json" multiple></label></div>
+  <p class="muted">Your captures, screenshots and library stay in this browser. Nothing is uploaded.</p>
+</section>
+
+<section>
+  <h2>1. Pages</h2>
+  <p class="muted">Paste a capture or a full-page screenshot (Ctrl+V) to add a row.</p>
+  <div class="scroll"><table id="pages">
+    <thead><tr><th>Website URL</th><th>Screenshot</th><th>Page capture</th><th>Notes for this page</th><th></th></tr></thead>
+    <tbody></tbody>
+  </table></div>
+  <div class="row">
+    <button id="addPage">Add page</button>
+    <button id="pull">Get pages from extension</button>
+  </div>
+</section>
+
+<section>
+  <h2>2. Generate</h2>
+  <div class="row">
+    <label><input type="checkbox" id="useLibrary" checked> Learn from my library</label>
+    <label><input type="checkbox" id="nest" checked> Google standard ecommerce object</label>
+    <button id="auto" class="primary">Detect all events (no AI)</button>
+    <button id="generate">Refine with Claude</button>
+    <label><input type="checkbox" id="full"> Excel with samples, URL and screenshot</label>
+  </div>
+  <details id="manual">
+    <summary>No API key? Copy and paste instead</summary>
+    <p class="muted">Pick a page, copy its prompt, paste it into claude.ai with the screenshots attached, then paste the reply below.</p>
+    <div class="row"><select id="manualPage" aria-label="Page"></select><button id="copyPrompt">Copy prompt</button></div>
+    <textarea id="reply" placeholder="Paste Claude's reply here" aria-label="Claude's reply"></textarea>
+    <button id="addReply">Add events from reply</button>
+  </details>
+</section>
+
+<section>
+  <h2>3. Review and export</h2>
+  <p id="summary" class="muted"></p>
+  <div class="row">
+    <button id="xlsx" class="primary">Download Excel</button>
+    <button id="gtm">Download GTM import file</button>
+    <button id="approve">Approve and add to library</button>
+    <button id="addEvent">Add event</button>
+    <button id="clear">Clear events</button>
+  </div>
+  <div id="events"></div>
+</section>
+
+<section>
+  <h2>Library and team rules</h2>
+  <p class="muted">Approved plans and imported workbooks are used as examples for new pages. They stay in this browser; matching examples are included in the prompt you copy.</p>
+  <div class="row"><label>Import schema workbooks <input type="file" id="import" accept=".xlsx" multiple></label></div>
+  <ul id="library"></ul>
+  <textarea id="rules" placeholder="Rules Claude should always follow, one per line. e.g. Always add client_id and user_type to every event." aria-label="Team rules"></textarea>
+  <button id="saveRules">Save rules</button>
+</section>
+<script src="exceljs.min.js"></script>
+<script type="module" src="app.js"></script>
+<script type="module" src="web.js"></script>
+</body>
+</html>
